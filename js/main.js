@@ -193,55 +193,49 @@
 
   /* ---------- Princípios: trilha horizontal + linha ---------- */
   const flow = $('#principios'), track = $('#flowTrack'), svg = $('#flowSvg'), path = $('#flowPath'), dot = $('#flowDot'), flowBar = $('#flowBar');
-  let pathLen = 0, lut = [];
-  // A linha passa por cima ou por baixo do bloco de texto de cada painel
-  // e só muda de altura no espaço vazio entre um painel e outro.
+  let pathLen = 0;
   const buildPath = () => {
     svg.style.width = '0px'; // mede só os painéis, sem a linha antiga
     const w = track.scrollWidth, h = track.offsetHeight;
     svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     svg.style.width = w + 'px';
+    const panels = $$('.flow__panel', track);
+    const last = panels.pop(); // painel final (citação + botão) tem destino próprio
     const tr = track.getBoundingClientRect();
-    const pad = isMobile() ? 30 : 40, minY = 28, maxY = h - 60;
-    const boxes = $$('.flow__panel', track).map(p => {
-      let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
-      [...p.children].forEach(c => {
-        const q = c.getBoundingClientRect();
-        if (!q.width) return;
-        l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom);
-      });
-      return { l: l - tr.left - 14, r: r - tr.left + 14, t: t - tr.top, b: b - tr.top };
+    const bottomOf = el => Math.max(...[...el.children].map(c => c.getBoundingClientRect().bottom)) - tr.top;
+    const mid = h / 2, amp = isMobile() ? h * .26 : h * .3;
+    // começa por baixo do texto de abertura
+    const startY = Math.min(Math.max(mid + amp * 1.1, bottomOf(panels[0]) + 48), h - 70);
+    let d = `M 0 ${startY}`;
+    let prevX = 0, prevY = startY;
+    // no celular o texto ocupa a largura toda: a onda corre na faixa livre abaixo dele
+    const band = isMobile() ? [Math.max(...panels.slice(1).map(bottomOf)) + 46, h - 92] : null;
+    panels.forEach((p, i) => {
+      const x = p.offsetLeft + p.offsetWidth * (i === 0 ? .9 : .5);
+      let y = i === 0 ? startY - 8 : mid + (i % 2 ? amp : -amp);
+      if (band && i > 0) y = i % 2 ? band[1] : band[0];
+      else if (i > 0) { // o pico/vale nunca encosta no número nem no texto do painel
+        const top = Math.min(...[...p.children].map(c => c.getBoundingClientRect().top)) - tr.top;
+        y = i % 2 ? Math.min(Math.max(y, bottomOf(p) + 50), h - 70) : Math.max(Math.min(y, top - 50), 40);
+      }
+      const cx = (prevX + x) / 2;
+      d += ` C ${cx} ${prevY}, ${cx} ${y}, ${x} ${y}`;
+      prevX = x; prevY = y;
     });
-    let side = 1;
-    const ys = boxes.map(bx => {
-      const roomUp = bx.t - minY, roomDown = maxY - bx.b;
-      if (Math.abs(roomUp - roomDown) > 90) side = roomDown > roomUp ? 1 : -1;
-      else side = -side; // espaço parecido: alterna para manter o ritmo
-      if (side === 1 && roomDown < pad) side = -1;
-      if (side === -1 && roomUp < pad) side = 1;
-      return { y: clamp(side === 1 ? bx.b + pad : bx.t - pad, minY, maxY), dir: side };
-    });
-    let d = `M 0 ${ys[0].y}`;
-    boxes.forEach((bx, i) => {
-      const { y, dir } = ys[i];
-      if (i > 0) {
-        const x0 = boxes[i - 1].r, y0 = ys[i - 1].y, k = Math.max(20, (bx.l - x0) / 2);
-        d += ` C ${x0 + k} ${y0}, ${bx.l - k} ${y}, ${bx.l} ${y}`;
-      } else d += ` L ${bx.l} ${y}`;
-      // leve curva afastando-se do texto
-      d += ` Q ${(bx.l + bx.r) / 2} ${clamp(y + dir * 22, minY - 10, maxY + 30)}, ${bx.r} ${y}`;
-    });
-    d += ` L ${w} ${ys[ys.length - 1].y}`;
+    // destino final: desce no espaço antes da citação e termina por baixo do botão
+    let l = Infinity, b = -Infinity;
+    [...last.children].forEach(c => { const q = c.getBoundingClientRect(); if (q.width) { l = Math.min(l, q.left); b = Math.max(b, q.bottom); } });
+    l -= tr.left; b -= tr.top;
+    const endY = Math.min(b + (isMobile() ? 70 : 64), h - 70);
+    const gap = l - (isMobile() ? 34 : 96);
+    // termina sublinhando o botão, com a bolinha pousando ali
+    // a curva desce inteira antes da citação e só então corre por baixo do botão
+    const turnX = gap + (isMobile() ? 14 : 36);
+    d += ` C ${gap - 40} ${prevY}, ${gap} ${endY - 40}, ${turnX} ${endY}`;
+    d += ` Q ${l + 40} ${endY + 4}, ${l + (isMobile() ? 110 : 170)} ${endY}`;
     path.setAttribute('d', d);
     pathLen = path.getTotalLength();
     path.style.strokeDasharray = pathLen;
-    lut = [];
-    for (let i = 0; i <= 800; i++) { const L = pathLen * i / 800; lut.push([path.getPointAtLength(L).x, L]); }
-  };
-  const lenAtX = x => {
-    let lo = 0, hi = lut.length - 1;
-    while (lo < hi) { const m = (lo + hi) >> 1; lut[m][0] < x ? lo = m + 1 : hi = m; }
-    return lut[lo] ? lut[lo][1] : 0;
   };
   const updateFlow = () => {
     const r = flow.getBoundingClientRect();
@@ -251,12 +245,11 @@
     track.style.transform = `translate3d(${-p * dist}px,0,0)`;
     // a linha acompanha o centro da tela
     const viewX = p * dist + innerWidth * .62;
-    if (pathLen) {
-      const L = lenAtX(viewX);
-      path.style.strokeDashoffset = pathLen - L;
-      const pt = path.getPointAtLength(L);
-      dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y);
-    }
+    // no fim da rolagem a bolinha chega exatamente ao destino final
+    const maxView = (dist + innerWidth * .62) / track.scrollWidth;
+    const lp = clamp(viewX / track.scrollWidth / maxView, 0, 1);
+    path.style.strokeDashoffset = pathLen * (1 - lp);
+    if (pathLen) { const pt = path.getPointAtLength(pathLen * lp); dot.setAttribute('cx', pt.x); dot.setAttribute('cy', pt.y); }
     flowBar.style.transform = `scaleX(${p})`;
   };
 
